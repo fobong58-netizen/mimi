@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courier</title>
+<style>
+body{font-family:sans-serif;max-width:420px;margin:auto;padding:20px}
+button,a{display:block;width:100%;box-sizing:border-box;padding:16px;margin:10px 0;border:0;border-radius:99px;background:#087a35;color:#fff;font-size:1rem;text-align:center;text-decoration:none}
+</style>
+</head>
+<body>
+<h1>Order #1001</h1>
+<p id="msg" aria-live="polite">Tap start when you leave. Keep this page open.</p>
+<button id="start">Start sharing my location</button>
+<a id="nav" hidden target="_blank" rel="noopener">Navigate to customer</a>
+<button data-stage="2">Preparing</button>
+<button data-stage="3">On the way</button>
+<button data-stage="4">Delivered</button>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const params = new URLSearchParams(location.hash.slice(1));
+const auth = { id: params.get("order") || "1001", key: params.get("key") || "rider-demo" }; // remove demo fallbacks in production
+const msg = document.getElementById("msg"), nav = document.getElementById("nav");
+const socket = io();
+let last, watch;
+socket.on("connect", () => { socket.emit("join", auth); if (last) socket.emit("location", last); });
+socket.on("denied", () => msg.textContent = "This courier link is not valid.");
+socket.on("state", s => {
+  if (!s.customer) return;
+  nav.hidden = false;
+  nav.href = `https://www.google.com/maps/dir/?api=1&destination=${s.customer.lat},${s.customer.lng}`;
+});
+document.getElementById("start").onclick = () => {
+  if (watch !== undefined) return;
+  watch = navigator.geolocation.watchPosition(pos => {
+    last = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    socket.emit("location", last);
+    msg.textContent = "Sharing your location.";
+  }, () => msg.textContent = "Could not get your location. Check GPS and permissions.",
+  { enableHighAccuracy: true });
+};
+document.querySelectorAll("[data-stage]").forEach(b =>
+  b.onclick = () => socket.emit("stage", Number(b.dataset.stage)));
+</script>
+</body>
+</html>

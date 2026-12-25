@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Track your order</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Poppins,sans-serif;height:100dvh;max-width:480px;margin:auto;display:flex;flex-direction:column}
+#map{flex:1;min-height:200px;z-index:0}
+.round{width:44px;height:44px;border-radius:50%;border:0;background:#f4f5f4;display:grid;place-items:center;font-size:1.2rem;text-decoration:none;color:#142319;cursor:pointer;flex:none}
+.top{position:fixed;top:14px;z-index:2;box-shadow:0 2px 8px #0003}
+#back{left:max(14px,calc(50% - 226px))}
+#locate{right:max(14px,calc(50% - 226px))}
+.panel{background:#142319;color:#fff;padding:10px 12px 12px}
+.handle{width:60px;height:4px;border-radius:4px;background:#fff;margin:0 auto 12px}
+.who{display:flex;gap:10px;align-items:center}
+.who div{flex:1}
+.avatar{background:#000}
+.card{background:#fff;color:#142319;border-radius:22px;padding:18px;margin-top:14px;text-align:center}
+.card p{font-size:.8rem;color:#667}
+.steps{display:flex;align-items:center;margin:16px 0}
+.steps span{width:36px;height:36px;border-radius:50%;background:#ccd0cd;color:#fff;display:grid;place-items:center;flex:none}
+.steps i{flex:1;height:2px;background:#ccd0cd}
+.steps .done{background:#087a35}
+summary{font-size:.8rem;color:#667;cursor:pointer}
+.pin{background:#142319;color:#fff;border:3px solid #fff;border-radius:99px;display:grid;place-items:center;font:500 .8rem Poppins,sans-serif;box-shadow:0 2px 8px #0005}
+@media (min-width: 900px) {
+  body { max-width: none; flex-direction: row; }
+  .panel { width: 400px; overflow-y: auto; padding: 24px 16px; }
+  .handle { display: none; }
+  #back { left: 14px; }
+  #locate { right: 414px; }
+}
+/* Short screens, such as a phone turned sideways */
+@media (max-width: 899px) and (max-height: 600px) {
+  body { height: auto; min-height: 100dvh; }
+  #map { flex: none; height: 60dvh; }
+}
+</style>
+</head>
+<body>
+<button class="round top" id="back" aria-label="Back" onclick="history.back()">←</button>
+<button class="round top" id="locate" aria-label="Use my location">📍</button>
+<div id="map"></div>
+<section class="panel">
+  <div class="handle"></div>
+  <div class="who">
+    <span class="round avatar">🛵</span>
+    <div><b>Graham Chioma</b><br><small>Courier</small></div>
+    <a class="round" href="sms:+2340000000000" aria-label="Message courier">💬</a>
+    <a class="round" href="tel:+2340000000000" aria-label="Call courier">📞</a>
+  </div>
+  <div class="card">
+    <b id="eta">Waiting for courier location</b>
+    <p id="status" aria-live="polite">Allow location access so we can find you</p>
+    <div class="steps"><span>🧾</span><i></i><span>✓</span><i></i><span>🛒</span><i></i><span>🏠</span></div>
+    <details><summary>View all details</summary><p>Order #1001. Drag the “You” pin to correct your delivery spot.</p></details>
+  </div>
+</section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const params = new URLSearchParams(location.hash.slice(1));
+const auth = { id: params.get("order") || "1001", key: params.get("key") || "cust-demo" }; // remove demo fallbacks in production
+const $ = id => document.getElementById(id);
+
+const map = L.map("map", { zoomControl: false }).setView([4.8156, 7.0498], 13); // Port Harcourt
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "© OpenStreetMap contributors"
+}).addTo(map);
+
+const icon = (text, w) => L.divIcon({ className: "pin", html: text, iconSize: [w, 36] });
+let you, rider, line, fitted = false, lastRoute = 0;
+const socket = io();
+socket.on("connect", () => {
+  socket.emit("join", auth);
+  if (you) socket.emit("location", you.getLatLng());
+});
+socket.on("denied", () => $("status").textContent = "This tracking link is not valid.");
+
+function locate() {
+  if (!navigator.geolocation) return $("status").textContent = "This browser cannot share location.";
+  navigator.geolocation.getCurrentPosition(pos => {
+    const p = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    socket.emit("location", p);
+    map.setView(p, 15);
+  }, () => $("status").textContent = "Location is blocked. Allow it, then tap the pin button.",
+  { enableHighAccuracy: true, timeout: 15000 });
+}
+$("locate").onclick = locate;
+locate();
+
+socket.on("state", s => {
+  if (s.customer) {
+    if (!you) {
+      you = L.marker(s.customer, { icon: icon("You", 60), draggable: true }).addTo(map);
+      you.on("dragend", () => socket.emit("location", you.getLatLng()));
+    } else you.setLatLng(s.customer);
+  }
+  if (s.courier) {
+    if (!rider) rider = L.marker(s.courier, { icon: icon("🛵", 36) }).addTo(map);
+    else rider.setLatLng(s.courier);
+  }
+  document.querySelectorAll(".steps span, .steps i").forEach((el, i) =>
+    el.classList.toggle("done", i <= (s.stage - 1) * 2));
+  $("status").textContent = ["Order received", "Order is being prepared",
+    "Your order is on the way", "Your order has arrived"][s.stage - 1];
+  if (s.stage === 4) $("eta").textContent = "Delivered";
+  else if (s.customer && s.courier) route(s.courier, s.customer);
+});
+
+// Road route and ETA from the public OSRM demo server (testing only).
+async function route(a, b) {
+  if (Date.now() - lastRoute < 10000) return;
+  lastRoute = Date.now();
+  try {
+    const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson`);
+    const r = (await res.json()).routes[0];
+    const points = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+    if (line) line.setLatLngs(points);
+    else line = L.polyline(points, { color: "#142319", weight: 5 }).addTo(map);
+    if (!fitted) { map.fitBounds(line.getBounds(), { padding: [60, 60] }); fitted = true; }
+    const time = new Date(Date.now() + r.duration * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    $("eta").textContent = "Estimated delivery time is " + time;
+  } catch { $("eta").textContent = "Delivery time unavailable"; }
+}
+</script>
+</body>
+</html>
